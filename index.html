@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Black Saver</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root { color-scheme: dark; --txt: #00d800; }
+[hidden] { display: none !important; }
+html, body {
+  margin: 0; height: 100%; background: #000; overflow: hidden;
+  overscroll-behavior: none; touch-action: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  font: 16px/1.4 "Noto Serif", "Droid Serif", Georgia, serif;
+}
+#screen, #screen:fullscreen { position: fixed; inset: 0; background: #000; }
+#screen::backdrop { background: #000; }
+#screen.run { cursor: none; }
+
+/* Стартова підказка. Після зникнення елемент повністю прихований,
+   тож сторінка стає статичною й не змушує дисплей оновлюватись */
+#hint {
+  position: absolute; left: 0; right: 0; top: 50%; padding: 0 16px;
+  text-align: center; color: var(--txt); pointer-events: none;
+  opacity: 1; visibility: visible; transition: opacity 2s, visibility 0s;
+}
+#hint.off { opacity: 0; visibility: hidden; transition: opacity 2s, visibility 0s 2s; }
+#screen.run #hint { display: none; }
+
+/* Плаваюче повідомлення (DVD) */
+#float {
+  position: fixed; left: 0; top: 0; width: min(300px, 78vw); box-sizing: border-box;
+  padding: 12px 14px; border: 1px solid currentColor; border-radius: 12px;
+  background: #000; color: #d65c00; text-align: center; will-change: transform;
+}
+#float b { display: block; font-size: 17px; }
+#float small { display: block; opacity: .85; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div id="screen">
+  <div id="hint">Press to run FullScreen.<br>Double tap — Exit Full Screen.</div>
+  <div id="float" hidden>
+    <b>Phone is NOT locked</b>
+    Black Saver is running
+    <small id="wlstate"></small>
+    <small>Double tap — Exit Full Screen.</small>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const screenEl = $('screen'), hint = $('hint'), box = $('float'), wlstate = $('wlstate');
+  const DOUBLE_MS = 350, FLOAT_MS = 5000, HINT_MS = 10000, PERIOD = 4000;
+
+  let running = false, armed = false, wl = null, lastTap = 0, hintT = 0;
+
+  /* ---------- Підказка ---------- */
+  function showHint() {
+    hint.style.top = (20 + Math.random() * 60) + '%';   // щоразу в іншому місці
+    hint.classList.remove('off');
+    clearTimeout(hintT);
+    hintT = setTimeout(() => hint.classList.add('off'), HINT_MS);
+  }
+
+  /* ---------- Екран не гасне ---------- */
+  async function lockAwake() {
+    try {
+      if (wl || !running || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+      wl = await navigator.wakeLock.request('screen');
+      wl.addEventListener('release', () => { wl = null; });
+    } catch (e) { wl = null; }
+  }
+  document.addEventListener('visibilitychange', () => { if (running) lockAwake(); });
+
+  /* ---------- Старт / вихід ---------- */
+  async function start() {
+    running = true;
+    clearTimeout(hintT);
+    screenEl.classList.add('run');
+    try { await screenEl.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
+    lockAwake();
+  }
+
+  function stop() {
+    running = false;
+    hideFloat();
+    screenEl.classList.remove('run');
+    if (wl) { wl.release().catch(() => {}); wl = null; }
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    showHint();
+  }
+
+  document.addEventListener('fullscreenchange', () => {
+    if (running && !document.fullscreenElement) stop();
+  });
+
+  /* ---------- Жести: тап — старт; у роботі: тап — повідомлення, подвійний тап — вихід ---------- */
+  screenEl.addEventListener('pointerdown', () => { armed = !running; });
+  screenEl.addEventListener('pointerup', () => {
+    if (!running) return;
+    const now = Date.now();
+    if (now - lastTap < DOUBLE_MS) { lastTap = 0; stop(); return; }
+    lastTap = now;
+    showFloat();
+  });
+  screenEl.addEventListener('click', () => {
+    if (armed && !running) start();
+    armed = false;
+  });
+  screenEl.addEventListener('contextmenu', e => e.preventDefault());
+
+  /* ---------- Повідомлення: відбивається від країв, колір тече помаранчевий ⇄ зелений ---------- */
+  let raf = 0, hideT = 0, x = 0, y = 0, vx = 0, vy = 0, last = 0, t0 = 0;
+
+  function showFloat() {
+    wlstate.textContent = wl ? 'Screen stays on.' : 'Wake lock unavailable: screen may turn off.';
+    box.hidden = false;
+    if (!raf) {
+      const W = innerWidth, H = innerHeight, w = box.offsetWidth, h = box.offsetHeight;
+      x = Math.random() * Math.max(1, W - w);
+      y = Math.random() * Math.max(1, H - h);
+      vx = (Math.random() < .5 ? -1 : 1) * 140;
+      vy = (Math.random() < .5 ? -1 : 1) * 100;
+      last = t0 = performance.now();
+      raf = requestAnimationFrame(tick);
+    }
+    clearTimeout(hideT);
+    hideT = setTimeout(hideFloat, FLOAT_MS);
+  }
+
+  function tick(t) {
+    const dt = Math.min(.05, (t - last) / 1000); last = t;
+    const W = innerWidth, H = innerHeight, w = box.offsetWidth, h = box.offsetHeight;
+    x += vx * dt; y += vy * dt;
+    if (x <= 0) { x = 0; vx = Math.abs(vx); } else if (x >= W - w) { x = Math.max(0, W - w); vx = -Math.abs(vx); }
+    if (y <= 0) { y = 0; vy = Math.abs(vy); } else if (y >= H - h) { y = Math.max(0, H - h); vy = -Math.abs(vy); }
+    // hue 30° (помаранчевий) → 120° (зелений) → 30°, плавно за косинусом
+    const hue = 75 - 45 * Math.cos(((t - t0) % PERIOD) / PERIOD * 2 * Math.PI);
+    box.style.color = `hsl(${hue.toFixed(1)} 100% 42%)`;
+    box.style.transform = `translate(${x}px,${y}px)`;
+    raf = requestAnimationFrame(tick);
+  }
+
+  function hideFloat() {
+    cancelAnimationFrame(raf); raf = 0;
+    clearTimeout(hideT);
+    box.hidden = true;
+  }
+
+  /* ---------- Офлайн ---------- */
+  if ('serviceWorker' in navigator) {
+    addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+
+  showHint();
+})();
+</script>
+</body>
+</html>
