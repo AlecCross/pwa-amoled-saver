@@ -1,5 +1,5 @@
 // Змінюйте версію, коли оновлюєте файли застосунку
-const CACHE = 'antiburn-v2';
+const CACHE = 'antiburn-v3';
 const FILES = [
   './',
   './index.html',
